@@ -336,6 +336,44 @@ async def test_freeze_report_and_tag_alias(tmp_path: Path) -> None:
         await h.aclose()
 
 
+@pytest.mark.anyio
+async def test_sampled_attempts_have_their_own_seed_and_grade(tmp_path: Path) -> None:
+    """R0: K attempts per scenario at a temperature, a seed per attempt, a grade per attempt."""
+    h = Harness(tune_settings(tmp_path))
+    try:
+        scen = fixture_scenarios()[:4]
+        base = h.settings.get("models.models.local-4b")
+        job = sc.Job(mode="eval", state=tmp_path / "x", model="tuned-x", scenarios=scen,
+                     extra_models={"tuned-x": {**base, "name": "hw-x:tr_1"}},
+                     attempts=3, temperature=0.7, seed=5)  # fmt: skip
+        cfg = yaml.safe_load(sc._models_text(h.tune, job, 2))["models"]["tuned-x"]
+        assert cfg["params"]["options"] == {"temperature": 0.7, "seed": 5002}
+        job = sc.Job(mode="eval", state=tmp_path / "s", model="fake-small", scenarios=scen,
+                     attempts=3, temperature=0.7, seed=5)  # fmt: skip
+        totals = await sc.run(h.tune, job, say=lambda _l: None)
+        assert totals["cases"] == 12 and totals["remaining_shards"] == 0
+        cases = [c for rec in sc.load_done(tmp_path / "s").values() for c in rec["cases"]]
+        assert sorted({c["seed"] for c in cases}) == [5000, 5001, 5002]
+        assert all("scores" in c and c["temperature"] == 0.7 for c in cases)
+        plan = json.loads((tmp_path / "s" / "plan.json").read_text())
+        assert plan["attempts"] == 3 and plan["temperature"] == 0.7
+        with pytest.raises(ValueError):  # a different K is a different job
+            await sc.run(
+                h.tune,
+                sc.Job(
+                    mode="eval",
+                    state=tmp_path / "s",
+                    model="fake-small",
+                    scenarios=scen,
+                    attempts=2,
+                    temperature=0.7,
+                    seed=5,
+                ),
+            )
+    finally:
+        await h.aclose()
+
+
 def test_fix_and_merge(tmp_path: Path) -> None:
     from harnesswalk.ops.tune import scale_cli
 

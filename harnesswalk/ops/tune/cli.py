@@ -107,6 +107,12 @@ def add_parser(sub: Any, common: Any) -> None:
         default="local-4b",
         help="testrun: the alias whose settings an --ollama-tag model takes",
     )
+    tp.add_argument("--attempts", type=int, default=1, help="testrun (R0): attempts per scenario")
+    tp.add_argument(
+        "--temperature",
+        type=float,
+        help="testrun (R0): sample at this temperature, seed*1000+attempt per attempt",
+    )
     tp.add_argument("--drop-kinds", default="", help="testset --testset SRC: kinds to drop")
     tp.add_argument("--drop-cases", default="", help="testset --testset SRC: pack/case_id list")
     tp.add_argument("--fix-kinds", default="", help="testset --testset SRC: kinds to fix")

@@ -142,6 +142,10 @@ class Job:
     max_shards: int | None = None
     shard_size: int = SHARD
     extra_models: dict[str, dict[str, Any]] | None = None  # alias -> config (a tuned tag)
+    # R0 (RL feasibility): K attempts per scenario at a sampling temperature, one Ollama seed
+    # per attempt (`seed * 1000 + attempt`). attempts=1 and temperature=None is the P6 job.
+    attempts: int = 1
+    temperature: float | None = None
 
 
 def load_done(state: Path) -> dict[str, dict[str, Any]]:
@@ -161,6 +165,8 @@ def plan(job: Job) -> dict[str, Any]:
         "n_scenarios": len(job.scenarios), "variants": job.variants, "seed": job.seed,
         "prompt_arm": job.prompt_arm, "shard_size": job.shard_size,
     }  # fmt: skip
+    if job.attempts != 1 or job.temperature is not None:  # R0 sampling: part of the job
+        want.update({"attempts": job.attempts, "temperature": job.temperature})
     path = job.state / "plan.json"
     if path.is_file():
         have = json.loads(path.read_text(encoding="utf-8"))
@@ -201,8 +207,25 @@ async def _paraphrases(
     return data
 
 
-def _models_text(tuning: Tuning, job: Job) -> str:
+def attempt_seed(job: Job, attempt: int) -> int:
+    return job.seed * 1000 + attempt
+
+
+def _models_text(tuning: Tuning, job: Job, attempt: int | None = None) -> str:
     text = tuning._at_temperature_zero(tuning._models_text(), [job.model], job.extra_models)
+    if job.temperature is not None:  # R0: sample this attempt, with its own seed
+        import yaml
+
+        from harnesswalk.ops.tune.models_edit import with_alias
+
+        cfg = dict((yaml.safe_load(text) or {}).get("models", {}).get(job.model) or {})
+        params = dict(cfg.get("params") or {})
+        params["options"] = {
+            **(params.get("options") or {}), "temperature": float(job.temperature),
+            "seed": attempt_seed(job, attempt or 0),
+        }  # fmt: skip
+        cfg["params"] = params
+        text = with_alias(text, job.model, cfg, f"{job.model} sampled (R0 attempt {attempt})")
     if job.prompt_cache:
         import yaml
 
@@ -236,7 +259,7 @@ async def run_shard(tuning: Tuning, job: Job, shard: dict[str, Any], tenant: str
     arm = tuning.prompt_arm_text() if (job.mode == "curate" and job.prompt_arm) else ""
     tools_text = tuning.h.view(pack).release.store.get(pack, "tools", "tools").body
     changes: dict[tuple[str, str], str] = {
-        ("models", "models"): _models_text(tuning, job),
+        ("models", "models"): _models_text(tuning, job, shard.get("attempt")),
         ("tools", "tools"): gen.tools_overlay(tools_text, [s["rows"] for s in shard["scenarios"]]),
     }
     base_prompt = tuning._prompt_text(pack)
@@ -272,6 +295,13 @@ async def run_shard(tuning: Tuning, job: Job, shard: dict[str, Any], tenant: str
                 "tool_calls": actual.get("tool_calls") or [],
                 "reply": (actual.get("reply") or "")[:600],
             })  # fmt: skip
+            if job.temperature is not None or job.attempts != 1:
+                k = int(shard.get("attempt") or 0)
+                reduced.update({"attempt": k, "seed": attempt_seed(job, k),
+                                "temperature": job.temperature,
+                                "scores": {n: {"value": v.get("value"), "pass": v.get("pass")}
+                                           for n, v in (c.get("scores") or {}).items()
+                                           if isinstance(v, dict)}})  # fmt: skip
             results.append(reduced)
             if job.mode != "curate" or c["status"] != "passed":
                 continue
@@ -293,7 +323,8 @@ async def run_shard(tuning: Tuning, job: Job, shard: dict[str, Any], tenant: str
     usd = run_usd + float(para.get("usd") or 0.0)
     record = {
         "shard": shard["id"], "pack": pack, "mode": job.mode, "model": job.model,
-        "run_ids": run_ids, "run_status": status, "cases": results, "examples": examples,
+        "attempt": shard.get("attempt"), "run_ids": run_ids, "run_status": status,
+        "cases": results, "examples": examples,
         "usd": round(usd, 6), "run_usd": round(run_usd, 6), "paraphrase": para,
         "seconds": round(time.time() - started, 1), "finished_at": time.time(),
     }  # fmt: skip
@@ -307,6 +338,9 @@ async def run(tuning: Tuning, job: Job, say: Any = print) -> dict[str, Any]:
     target. Returns the job's totals (done shards included)."""
     plan(job)
     shards = shards_of(job.scenarios, job.shard_size)
+    if job.attempts > 1 or job.temperature is not None:  # R0: one unit per shard and attempt
+        shards = [{**s, "id": f"{s['id']}-a{k}", "attempt": k}
+                  for s in shards for k in range(max(1, job.attempts))]  # fmt: skip
     done = load_done(job.state)
     meter = Meter(job.max_usd, job.prior_usd_per_case)
     kept = 0

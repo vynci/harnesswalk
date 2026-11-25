@@ -159,7 +159,9 @@ async def run(args: Any, h: Any, say: Any) -> int:
             mode="eval", state=state, model=args.model, scenarios=scenarios,
             workers=args.workers, max_usd=args.max_usd, prior_usd_per_case=args.prior_usd,
             prompt_arm=False, prompt_cache=args.prompt_cache, tenant=args.tenant,
-            max_shards=args.max_shards,
+            max_shards=args.max_shards, attempts=getattr(args, "attempts", 1) or 1,
+            temperature=getattr(args, "temperature", None),
+            seed=args.seed if args.seed is not None else 7,
         )  # fmt: skip
         totals = await sc.run(t, job, say)
         print(json.dumps(totals, indent=2))
