@@ -107,6 +107,7 @@ def add_parser(sub: Any, common: Any) -> None:
         default="local-4b",
         help="testrun: the alias whose settings an --ollama-tag model takes",
     )
+    tp.add_argument("--openai-model", help="testrun (R0): serve --model from this OpenAI model")
     tp.add_argument("--attempts", type=int, default=1, help="testrun (R0): attempts per scenario")
     tp.add_argument(
         "--temperature",

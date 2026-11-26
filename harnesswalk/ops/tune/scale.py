@@ -220,10 +220,11 @@ def _models_text(tuning: Tuning, job: Job, attempt: int | None = None) -> str:
 
         cfg = dict((yaml.safe_load(text) or {}).get("models", {}).get(job.model) or {})
         params = dict(cfg.get("params") or {})
-        params["options"] = {
-            **(params.get("options") or {}), "temperature": float(job.temperature),
-            "seed": attempt_seed(job, attempt or 0),
-        }  # fmt: skip
+        sample = {"temperature": float(job.temperature), "seed": attempt_seed(job, attempt or 0)}
+        if cfg.get("provider") == "ollama":
+            params["options"] = {**(params.get("options") or {}), **sample}
+        else:  # an OpenAI-compatible server (vLLM) takes them at the top level
+            params.update(sample)
         cfg["params"] = params
         text = with_alias(text, job.model, cfg, f"{job.model} sampled (R0 attempt {attempt})")
     if job.prompt_cache:

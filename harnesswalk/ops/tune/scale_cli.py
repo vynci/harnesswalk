@@ -154,6 +154,12 @@ async def run(args: Any, h: Any, say: Any) -> int:
             if base.get("provider") != "ollama":
                 raise SystemExit(f"--like {args.like} is not an ollama alias")
             extra = {args.model: {**base, "name": args.ollama_tag, "label": args.model}}
+        if getattr(args, "openai_model", None):  # R0: the alias served by a vLLM server
+            extra = {args.model: {
+                "provider": "openai_compatible", "name": args.openai_model, "label": args.model,
+                "context_tokens": 16384, "price_in_per_mtok": 0, "price_out_per_mtok": 0,
+                "tools": True,
+            }}  # fmt: skip
         job = sc.Job(
             extra_models=extra,
             mode="eval", state=state, model=args.model, scenarios=scenarios,

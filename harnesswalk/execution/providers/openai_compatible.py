@@ -102,6 +102,11 @@ class OpenAICompatibleProvider:
                 "type": "json_schema",
                 "json_schema": {"name": "answer", "schema": request.output_schema},
             }
+        # models.<alias>.params: sampling values the server takes (temperature, seed, top_p); the
+        # Ollama-only keys are not sent (R0: a vLLM server behind this adapter).
+        for name, value in (request.params or {}).items():
+            if name not in ("options", "think", "prompt_cache", "fake_style"):
+                body.setdefault(name, value)
         headers = {}
         key = request.api_key or os.environ.get(self.api_key_env)
         if key:
