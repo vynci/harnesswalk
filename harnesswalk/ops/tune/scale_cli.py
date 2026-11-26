@@ -159,6 +159,8 @@ async def run(args: Any, h: Any, say: Any) -> int:
                 "provider": "openai_compatible", "name": args.openai_model, "label": args.model,
                 "context_tokens": 16384, "price_in_per_mtok": 0, "price_out_per_mtok": 0,
                 "tools": True,
+                # the sampler Ollama's qwen3.5 Modelfile sets (`ollama show --parameters`)
+                "params": {"top_k": 20, "top_p": 0.95, "presence_penalty": 1.5},
             }}  # fmt: skip
         job = sc.Job(
             extra_models=extra,
